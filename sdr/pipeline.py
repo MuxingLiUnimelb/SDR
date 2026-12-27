@@ -5,26 +5,66 @@ import os
 from tqdm import tqdm
 
 from .llm_api import gpt_synthetic_prefix
+from .metrics import HIDDEN_METRICS
 from .mia import MIA_evaluate
 from .sdr_loop import prompt_reverse_loop
 from .utils import load_json, save_json
 
-MIA_METRICS = ["ll", "zlib", "mink_0.2", "recall", "ref"]
+REPORTED_METRICS = ["ll", "zlib", "mink_0.2", "recall"]
+# The selection score (Stage-1 register, Stage-2 gate and best prompt, reported prompt) is the mean AUC of the four
+# reported methods. With paper_selection it is the paper's score, which also includes `ref` (reference-model calibrated
+# loss, never reported), so the paper's runs are reproduced exactly. The paper's key orders are kept so that the
+# floating-point sums are bit-identical: the order of the original SDR loop, and the order of the paper's tables.
+PAPER_LOOP_METRICS = ["ll", "mink_0.2", "recall", "ref", "zlib"]
+PAPER_REPORT_METRICS = ["recall", "ll", "ref", "zlib", "mink_0.2"]
+RESERVED_KEYS = ("original", "selected")
 
 
 def avg_auc(result):
-    """The SDR score: mean AUC-ROC over loss, zlib, Min-K% (20%), ReCaLL and reference-model calibrated loss."""
-    return sum(result[k]["AUC-ROC"] for k in MIA_METRICS) / len(MIA_METRICS)
+    """The reported SDR score: mean AUC-ROC over loss, zlib, Min-K% (20%) and ReCaLL."""
+    return sum(result[k]["AUC-ROC"] for k in REPORTED_METRICS) / len(REPORTED_METRICS)
+
+
+def select_prompt(prompt_results, paper_selection=False):
+    """The prompt SDR reports: the Stage-2 prompt with the highest selection score, or None if no Stage-2 round
+    passed the gate. With paper_selection it needs the results before `ref` is stripped."""
+    keys = PAPER_REPORT_METRICS if paper_selection else REPORTED_METRICS
+    cand = {p: r for p, r in prompt_results.items() if p not in RESERVED_KEYS}
+    if not cand:
+        return None
+    return max(cand, key=lambda p: sum(cand[p][k]["AUC-ROC"] for k in keys))
+
+
+def strip_hidden(result):
+    """One detection result without the selection-only metrics."""
+    out = {k: v for k, v in result.items() if k not in HIDDEN_METRICS}
+    if "average" in out:
+        out["average"] = {k: v for k, v in out["average"].items() if k not in HIDDEN_METRICS}
+    return out
+
+
+def finalize(result, paper_selection):
+    """The detection result as written: `ref` stripped from every entry, plus "selected" (the reported prompt)."""
+    out: dict = {p: strip_hidden(r) for p, r in result.items()}
+    out["selected"] = select_prompt(result, paper_selection)
+    return out
+
+
+def with_selection(result):
+    """A detection result with "selected". Results written before that field existed came from the paper's
+    selection and still carry `ref`, so they are finalized here exactly as run_detection does now."""
+    return result if "selected" in result else finalize(result, paper_selection=True)
 
 
 def summarize(result):
-    """Return (baseline score, best SDR score, best inferred prompt) for one detection result."""
+    """Return (baseline score, SDR score, reported prompt) for one detection result (SDR values None if no Stage-2
+    round passed the gate)."""
+    result = with_selection(result)
     baseline = avg_auc(result["original"])
-    scores = {p: avg_auc(r) for p, r in result.items() if p != "original"}
-    if not scores:
+    prompt = result.get("selected")
+    if prompt is None:
         return baseline, None, None
-    best_prompt = max(scores, key=scores.get)
-    return baseline, scores[best_prompt], best_prompt
+    return baseline, avg_auc(result[prompt]), prompt
 
 
 def check_inputs(suspect, reference, prefix, min_texts=100):
@@ -73,17 +113,25 @@ def build_args(model, out_dir, prefix_size=7, dataset_name="custom", sub_data="d
 
 
 def run_detection(model, tokenizer, ref_model, suspect, reference, prefix, templates_path, register_prompts_path,
-                  out_dir, model_name, ref_model_name, rounds=10, l=5, m=5, prefix_size=7):
+                  out_dir, model_name, ref_model_name="none/none", rounds=10, l=5, m=5, prefix_size=7,
+                  paper_selection=False):
     """Baseline MIA on the original texts, then SDR (Stage 1 + `rounds` Stage-2 rounds).
 
-    As in the paper, the reference model is fed the suspect model's tokenizer.
-    Returns {inferred prompt: MIA results, ..., "original": baseline MIA results}.
+    Candidates are selected by the mean AUC of the four reported methods, or with paper_selection by the paper's
+    selection score, which needs `ref_model`. As in the paper, the reference model is then fed the suspect model's
+    tokenizer. Returns {inferred prompt: MIA results, ..., "original": baseline MIA results,
+    "selected": reported prompt or None}, with `ref` removed from every result.
     """
+    if paper_selection and ref_model is None:
+        raise ValueError("paper_selection needs the reference model")
+    if not paper_selection:
+        ref_model = None
     os.makedirs(out_dir, exist_ok=True)
     suspect_path = os.path.join(out_dir, "suspect_texts.json")
     save_json(suspect, suspect_path)
     args = build_args(model_name, os.path.join(out_dir, "mia_logs"), prefix_size=prefix_size, ref_model=ref_model_name,
-                      original_path=suspect_path, trigger_path=templates_path, domain_path=register_prompts_path)
+                      original_path=suspect_path, trigger_path=templates_path, domain_path=register_prompts_path,
+                      selection_metrics=PAPER_LOOP_METRICS if paper_selection else REPORTED_METRICS)
 
     full_data = []
     for nm_data, m_data in zip(reference, suspect):
@@ -94,7 +142,7 @@ def run_detection(model, tokenizer, ref_model, suspect, reference, prefix, templ
     best_prompts = prompt_reverse_loop(args, suspect, reference, model, tokenizer, ref_model, tokenizer, prefix,
                                        rounds=rounds, l=l, m=m)
     best_prompts["original"] = original
-    return best_prompts
+    return finalize(best_prompts, paper_selection)
 
 
 def launder(texts, secret_prompt):

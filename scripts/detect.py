@@ -25,7 +25,11 @@ def parse_args():
     p.add_argument("--model", default="EleutherAI/pythia-6.9b", help="Hugging Face id of the suspect model's base")
     p.add_argument("--model_path", default=None, help="local weights for --model (optional)")
     p.add_argument("--adapter", default=None, help="LoRA adapter of the suspect model (optional)")
-    p.add_argument("--ref_model", default="ahxt/LiteLlama-460M-1T", help="reference model for the `ref` metric")
+    p.add_argument("--paper_selection", action="store_true",
+                   help="select candidates with the paper's selection score (to reproduce the paper's runs; needs "
+                        "--ref_model) instead of the mean AUC of the four detection methods")
+    p.add_argument("--ref_model", default="ahxt/LiteLlama-460M-1T",
+                   help="reference model of the paper's selection score (--paper_selection only)")
     p.add_argument("--ref_model_path", default=None, help="local weights for --ref_model (optional)")
     p.add_argument("--deterministic_baseline", action="store_true",
                    help="turn the LoRA dropout off for the baseline MIA (the paper kept it on until Stage 1; see README)")
@@ -56,17 +60,19 @@ def main():
         require_api_key()
     set_seed_all(args.seed)
     model, tokenizer = load_model(args.model, args.model_path, args.adapter, paper_dropout=not args.deterministic_baseline)
-    ref_model = load_ref_model(args.ref_model, args.ref_model_path)
+    ref_model = load_ref_model(args.ref_model, args.ref_model_path) if args.paper_selection else None
     result = run_detection(model, tokenizer, ref_model, suspect, reference, prefix, args.templates, args.register_prompts,
-                           out_dir=work_dir_for(args.out), model_name=args.model, ref_model_name=args.ref_model,
-                           rounds=args.rounds, l=args.l, m=args.m, prefix_size=len(prefix))
+                           out_dir=work_dir_for(args.out), model_name=args.model,
+                           ref_model_name=args.ref_model if args.paper_selection else "none/none",
+                           rounds=args.rounds, l=args.l, m=args.m, prefix_size=len(prefix),
+                           paper_selection=args.paper_selection)
     save_json(result, args.out)
     baseline, best, best_prompt = summarize(result)
     print(f"Baseline MIA on original texts (mean AUC): {baseline:.3f}")
     if best is None:
         print("SDR: no Stage-2 round passed the 0.65 gate; see the JSON for details.")
     else:
-        print(f"SDR best (mean AUC): {best:.3f}\nRecovered prompt: {best_prompt}")
+        print(f"SDR (mean AUC): {best:.3f}\nRecovered prompt: {best_prompt}")
     if cache is not None:
         print(f"LLM cache {args.gpt_cache}: {cache.hits} calls replayed, {cache.misses} recorded")
     print(f"Saved to {args.out}")

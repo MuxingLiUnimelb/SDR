@@ -27,7 +27,9 @@ def parse_args():
     p.add_argument("--adapter_dir", default=os.path.join(ROOT, "adapters"))
     p.add_argument("--cache_dir", default=os.path.join(ROOT, "caches"))
     p.add_argument("--model_path", default=None, help="local Pythia-6.9b weights (optional)")
-    p.add_argument("--ref_model_path", default=None, help="local LiteLlama-460M-1T weights (optional)")
+    p.add_argument("--ref_model_path", default=None,
+                   help="local LiteLlama-460M-1T weights (optional; only --replay uses the paper's selection score, "
+                        "which needs this reference model)")
     p.add_argument("--deterministic_baseline", action="store_true",
                    help="turn the LoRA dropout off for the baseline MIA (not with --replay; see README)")
     p.add_argument("--out_dir", default=os.path.join(ROOT, "results", "demo"))
@@ -59,7 +61,8 @@ def main():
         print(f"\n===== {name}: {secret[str(k)]} =====", flush=True)
         cmd = detect_command(name, args.adapter_dir, args.out_dir, cache_dir=args.cache_dir if args.replay else None,
                              rounds=args.rounds, model_path=args.model_path, ref_model_path=args.ref_model_path,
-                             extra=["--deterministic_baseline"] if args.deterministic_baseline else [])
+                             extra=["--deterministic_baseline"] if args.deterministic_baseline else [],
+                             paper_selection=args.replay)
         log_path = os.path.join(args.out_dir, f"{name}.log")
         if run_logged(cmd, log_path) != 0:
             raise SystemExit(f"{name} failed; see {log_path}")
@@ -71,7 +74,8 @@ def main():
     for k, baseline, best, prompt in rows:
         print(f" {k:2d} |  {baseline:.3f}   | {best:.3f} | secret:    {secret[str(k)][:90]}")
         print(f"    |          |       | recovered: {(prompt or '-')[:90]}")
-    print(f"\nScores are the mean AUC of the five MIAs. Per-experiment results and logs: {args.out_dir}")
+    print(f"\nScores are the mean AUC of the four detection methods (loss, zlib, Min-K%, ReCaLL). "
+          f"Per-experiment results and logs: {args.out_dir}")
 
 
 if __name__ == "__main__":

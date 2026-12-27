@@ -58,7 +58,8 @@ def load_model(model, model_path=None, adapter=None, use_float16=True, paper_dro
 
 
 def load_ref_model(ref_model, ref_model_path=None, use_float16=True):
-    """Reference model for the `ref` metric (loaded like the paper-era drivers, fp16)."""
+    """Reference model of the paper's selection score (its `ref` term is never reported; loaded like the paper-era
+    drivers, fp16)."""
     return AutoModelForCausalLM.from_pretrained(ref_model_path or ref_model, return_dict=True, trust_remote_code=True,
         torch_dtype=torch.float16 if use_float16 else torch.float32,
         device_map="auto")

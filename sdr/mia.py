@@ -138,11 +138,15 @@ def inference(model1, model2, tokenizer1, tokenizer2, target_data, prefix, accel
     with torch.no_grad():
         outputs = model1(input_ids, labels=input_ids)
     _, logits = outputs[:2]
-    ll_ref = get_ll(target_data, model2, tokenizer2, accelerator.device)[1]
+    # `ref` only feeds the paper's selection score (--paper_selection; otherwise model2 is None) and is never reported
+    # (metrics.HIDDEN_METRICS). As in the paper, model2 is given the suspect model's tokenizer, so it scores token ids
+    # from another vocabulary.
+    ll_ref = get_ll(target_data, model2, tokenizer2, accelerator.device)[1] if model2 is not None else None
 
     # loss and zlib
     pred["ll"] = ll
-    pred["ref"] = ll - ll_ref
+    if ll_ref is not None:
+        pred["ref"] = ll - ll_ref
     pred["perplexity"] = -get_ll(target_data, model1, tokenizer1,accelerator.device)[2]
     pred["zlib"] = ll / len(zlib.compress(bytes(target_data, "utf-8")))
 

@@ -14,6 +14,10 @@ matplotlib.rcParams["ps.fonttype"] = 42
 matplotlib.rcParams["pdf.fonttype"] = 42
 matplotlib.rcParams["ps.fonttype"] = 42
 
+# `ref` (reference-model calibrated loss) is still computed because the paper's selection score includes it, so
+# every SDR decision is unchanged, but it is neither printed nor written to any output.
+HIDDEN_METRICS = ("ref",)
+
 
 # plot data
 def sweep(score, labels):
@@ -50,7 +54,8 @@ def do_plot(prediction, answers, sweep_fn=sweep, metric="auc", legend=""):
     low20_idx = np.where(fpr < 0.2)[0]
     low20 = tpr[low20_idx[-1]] if len(low20_idx) > 0 else tpr[np.argmin(fpr)]
 
-    print('Attack %s AUC %.4f, Accuracy %.4f, TPR@0.1%%FPR of %.4f, TPR@1%%FPR of %.4f, TPR@5%%FPR of %.4f'%(legend, auc_value, acc, low01, low1, low5))
+    if legend not in HIDDEN_METRICS:
+        print('Attack %s AUC %.4f, Accuracy %.4f, TPR@0.1%%FPR of %.4f, TPR@1%%FPR of %.4f, TPR@5%%FPR of %.4f'%(legend, auc_value, acc, low01, low1, low5))
     
     metric_text = ""
     if metric == "auc":
@@ -122,10 +127,11 @@ def fig_fpr_tpr(all_output, result_path):
                 "TPR@20%FPR": round(low20, 3),
             }
             
-        # combine all the results 
+        # combine all the results
         results["average"] = average_results
-        # save the results to the output file
-        json.dump(results, f, indent=4)
+        # save the results to the output file (without the selection-only metrics; the caller still gets them)
+        json.dump({k: ({m: s for m, s in v.items() if m not in HIDDEN_METRICS} if k == "average" else v)
+                   for k, v in results.items() if k not in HIDDEN_METRICS}, f, indent=4)
     return results
 
 def load_jsonl(input_path):

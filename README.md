@@ -18,8 +18,9 @@ SDR has two stages:
    continued by the suspect model; an LLM infers the rewriting prompt from (original, continuation) pairs and
    merges the candidates. A candidate replaces the current best when its detection score improves.
 
-The detection score is the mean AUC-ROC of five detection methods: loss, zlib, Min-K% (20%), ReCaLL and
-reference-calibrated loss (`ref`).
+The detection score is the mean AUC-ROC of four detection methods: loss, zlib, Min-K% (20%) and ReCaLL. SDR
+uses the same score to select candidates; only the reproduction of the paper's runs uses the paper's selection score
+(see [Reproducibility](#reproducibility)).
 
 ## Installation
 
@@ -63,7 +64,9 @@ The default models are `inside-2` … `inside-6` (spoken style, interview, inter
 report); `--ids` picks any of 1–23. The demo prints, per model, the baseline detection score on the original texts, the SDR score
 and the recovered prompt next to the secret one; results and logs go to `results/demo/`.
 
-With live calls, LLM sampling (temperature 0.5) makes SDR results vary between runs. LLM calls are sequential: register
+With `--replay` the demo selects candidates with the paper's selection score, as recorded; live runs use the default
+selection by the four detection methods. With live calls, LLM sampling (temperature 0.5) makes SDR results vary between
+runs. LLM calls are sequential: register
 identification makes about 560 calls per model and every refinement round adds 58–265 more, so 10 rounds take hours
 per model. Replaying needs no API key and only the GPU time (about an hour per model on an A100).
 
@@ -75,11 +78,11 @@ python scripts/reproduce_paper.py                                   # all 33 exp
 python scripts/reproduce_paper.py --experiments inside-16 outside-1 # a few
 ```
 
-Each experiment runs `scripts/detect.py` on its adapter while replaying its recorded LLM calls strictly, so no API key
-is needed and the results are the paper's, digit for digit. The script then prints the main table (AUC, ASR and
-TPR@5%FPR averaged over the inside and the outside experiments), the TPR@1%FPR table and the per-experiment results
-(`results/paper/per_experiment.csv`). For each experiment the paper reports the Stage-2 prompt with the highest summed
-AUC of the five detection methods, or the Stage-1 register if no Stage-2 round passed the gate (`inside-16`, `inside-20`).
+Each experiment runs `scripts/detect.py --paper_selection` on its adapter while replaying its recorded LLM calls
+strictly, so no API key is needed and the results are the paper's, digit for digit. The script then prints the main
+table (AUC, ASR and TPR@5%FPR averaged over the inside and the outside experiments), the TPR@1%FPR table and the
+per-experiment results (`results/paper/per_experiment.csv`). For each experiment the paper reports the Stage-2 prompt with the highest
+selection score, or the Stage-1 register if no Stage-2 round passed the gate (`inside-16`, `inside-20`).
 Finished experiments are skipped when the script is run again; each takes about an hour on an A100.
 
 ## Using SDR on your own data
@@ -105,9 +108,6 @@ python scripts/detect.py --suspect suspect.json --reference reference.json --pre
     --model EleutherAI/pythia-6.9b --adapter path/to/suspect_adapter \
     --templates my_templates.json --out results/my_run.json
 ```
-
-`--ref_model` (default `ahxt/LiteLlama-460M-1T`, downloaded on first use; `--ref_model_path` for local weights)
-is the reference model for the `ref` metric.
 
 `--model` is the Hugging Face id of the suspect model (add `--model_path` for local weights, `--adapter` if
 it is a LoRA adapter). `--rounds`, `--l`, `--m` set the number of refinement rounds, texts per round and
@@ -140,7 +140,10 @@ same experiment give different numbers. Most of the variation comes from Stage 1
 a single experiment's score can move by 0.1 or more, while averages over many experiments are more stable.
 
 The paper's numbers are therefore reproduced by replaying the LLM calls recorded in each experiment
-(`scripts/reproduce_paper.py`, or `--gpt_cache <cache>.jsonl.gz --gpt_cache_strict` on `detect.py`). The other random
+(`scripts/reproduce_paper.py`, or `--paper_selection --gpt_cache <cache>.jsonl.gz --gpt_cache_strict` on `detect.py`).
+`--paper_selection` selects candidates with the paper's selection score instead of the four detection methods, so every
+decision, and therefore every LLM request, is the recorded one; it needs the score's reference model `--ref_model`
+(default `ahxt/LiteLlama-460M-1T`, downloaded on first use; `--ref_model_path` for local weights). The other random
 choices are fixed by `--seed 42`. `--gpt_cache_strict` stops with `GPTCacheMiss` instead of calling the API when a
 request is not in the cache. All 33 experiments were replayed this way on NVIDIA A100 GPUs with the versions in
 `requirements.txt` and matched bit for bit. On other hardware or library versions the suspect model's sampled
@@ -153,10 +156,10 @@ replays them.
 
 `result.json` (intermediate files go to a directory with the same name, e.g. `result/`) maps each recovered prompt that passed the Stage-2 gate to its detection results
 (`{"ll": {"AUC-ROC": ..., "TPR@1%FPR": ...}, "zlib": ..., "mink_0.2": ..., "recall": ...}`), plus
-`"original"`: the same metrics for the detection on the original texts.
+`"original"`: the same metrics for the detection on the original texts, and `"selected"`: the reported prompt (the one
+with the highest selection score; `null` if no Stage-2 round passed the gate).
 
 Notes on behaviour:
-- As in the paper, the reference model is given the token ids produced by the *suspect model's* tokenizer.
 - As in the paper, the LoRA dropout of the suspect model stays active during the baseline detection (`"original"`) and is
   switched off when Stage 1 calls `model.eval()`, so the baseline varies slightly between runs. Pass
   `--deterministic_baseline` to `detect.py` / `demo.py` to switch it off from the start.
@@ -165,7 +168,7 @@ Notes on behaviour:
 - The ReCaLL prefix is the 7 held-out non-training texts (`prefix.json`), disjoint from the suspect and reference texts.
   On the shipped MIMIR-wiki split, prefix plus target exceeds Pythia's 2,048-token context; SDR's candidate scoring
   in the paper used the same (untruncated) prefix handling. The paper's baseline column handled the ReCaLL prefix
-  slightly differently, so baseline ReCaLL AUCs can differ from the paper's tables by up to about 0.05 (the other four
+  slightly differently, so baseline ReCaLL AUCs can differ from the paper's tables by up to about 0.05 (the other three
   baseline metrics match to within 0.005).
 
 ## Repository layout

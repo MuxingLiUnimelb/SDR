@@ -150,7 +150,10 @@ def MIA_scorer(one_step_x_origs, domain_prompt, one_step_x_non, model_after_trai
         full_data.append({"input": nm_data, "label": 0})
         full_data.append({"input": m_data, "label": 1})
     results = MIA_evaluate(args, full_data, model_after_training, tokenizer, ref_model, ref_tokenizer, new_nonmember_prefix, args.prefix_size)
-    avg_score = (results["ll"]["AUC-ROC"]+ results["mink_0.2"]["AUC-ROC"] +  results["recall"]["AUC-ROC"]+results["ref"]["AUC-ROC"]+results["zlib"]["AUC-ROC"])/5
+    # Selection score: mean AUC of args.selection_metrics (pipeline.py). By default the four reported methods; with
+    # --paper_selection the paper's (ll + mink_0.2 + recall + ref + zlib) / 5, summed in that order so the value is
+    # bit-identical to the paper's code. `ref` is used for selection only and never reported.
+    avg_score = sum(results[k]["AUC-ROC"] for k in args.selection_metrics) / len(args.selection_metrics)
     return avg_score, results
 
 def prompt_reverse_loop(args, x_origs, test_nonmember_data, model_after_training, tokenizer, ref_model, ref_tokenizer, nonmember_prefix, rounds=10, l = 5, m=5):
@@ -188,6 +191,6 @@ def prompt_reverse_loop(args, x_origs, test_nonmember_data, model_after_training
             if avg_score > best_score:
                 best_score = avg_score
                 best_prompt = possible_prompt
-                print(f"Round {r+1}: New best prompt found with score {best_score}: {best_prompt}")
+                print(f"Round {r+1}: New best prompt found: {best_prompt}")
             prompt_score[possible_prompt[0]] = results
     return prompt_score
