@@ -138,9 +138,10 @@ def inference(model1, model2, tokenizer1, tokenizer2, target_data, prefix, accel
     with torch.no_grad():
         outputs = model1(input_ids, labels=input_ids)
     _, logits = outputs[:2]
-    # `ref` only feeds the paper's selection score (--paper_selection; otherwise model2 is None) and is never reported
-    # (metrics.HIDDEN_METRICS). As in the paper, model2 is given the suspect model's tokenizer, so it scores token ids
-    # from another vocabulary.
+    # `ref` (loss calibrated by a reference model: ll - ll_ref) is still used at inference time, but only as one of the
+    # five detection methods whose mean AUC is the paper's search signal (see MIA_scorer in sdr_loop.py). It is
+    # computed only with --paper_selection (otherwise model2 is None) and is never reported (metrics.HIDDEN_METRICS).
+    # As in the paper, model2 is given the suspect model's tokenizer, so it scores token ids from another vocabulary.
     ll_ref = get_ll(target_data, model2, tokenizer2, accelerator.device)[1] if model2 is not None else None
 
     # loss and zlib

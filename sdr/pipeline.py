@@ -133,12 +133,16 @@ def run_detection(model, tokenizer, ref_model, suspect, reference, prefix, templ
                       original_path=suspect_path, trigger_path=templates_path, domain_path=register_prompts_path,
                       selection_metrics=PAPER_LOOP_METRICS if paper_selection else REPORTED_METRICS)
 
+    # The baseline is computed on all the texts (paired, so the first min(len) of each list).
     full_data = []
     for nm_data, m_data in zip(reference, suspect):
         full_data.append({"input": nm_data, "label": 0})
         full_data.append({"input": m_data, "label": 1})
     original = MIA_evaluate(args, full_data, model, tokenizer, ref_model, tokenizer, prefix, prefix_size)
 
+    # SDR, in contrast, scores its candidates on random subsets (20 + 20 for screening, at most 100 + 100 for the
+    # kept results). That is only to save LLM calls and compute; see the "Speed-up (optional)" comments in
+    # sdr_loop.prompt_reverse_loop for what can be removed.
     best_prompts = prompt_reverse_loop(args, suspect, reference, model, tokenizer, ref_model, tokenizer, prefix,
                                        rounds=rounds, l=l, m=m)
     best_prompts["original"] = original
